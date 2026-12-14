@@ -73,6 +73,8 @@
 #define msec_to_ticks(msec)     ((msec*CLOCKS_PER_SEC+999)/1000)
                             /* these are byte-count timeout values */
 #define SD_CMD_TIMEOUT          8       /* between sending crc & receiving response */
+#define SD_READ_CMD_TIMEOUT     400     /* same, for READ_SINGLE_BLOCK: some card emulators */
+                                        /*  don't respond until they have fetched the data  */
 #define SD_CSD_TIMEOUT          8       /* between sending SEND_CSD cmd & receiving data */
                             /* these are millisecond timeout values (see SD specifications v4.10) */
 #define SD_POWERUP_DELAY_MSEC   1       /* minimum power-up time */
@@ -118,6 +120,7 @@ struct cardinfo {
  *  globals
  */
 static struct cardinfo card;
+static BOOL no_multiread;       /* card ignores READ_MULTIPLE_BLOCK */
 static UBYTE response[5];
 
 /*
@@ -155,6 +158,7 @@ LONG sd_rw(WORD rw,LONG sector,WORD count,UBYTE *buf,WORD dev)
 {
 LONG ret;
 UBYTE *p = buf;
+UBYTE cardreg[16];
 int i;
 
     if (dev)
@@ -186,6 +190,16 @@ int i;
 
         if (ret > 0L) {         /* error but not timeout */
             ret = (rw&RW_RW) ? EWRITF : EREADF;
+            break;
+        }
+
+        /* some SD card emulators are read only and don't reply to write
+         * commands.  if the card is otherwise alive, it's write-protected:
+         * reporting a media change would cause endless retries.
+         */
+        if ((rw&RW_RW) && (response[0] == 0xff)
+         && (sd_special_read(CMD9,cardreg) == 0)) {
+            ret = EWRPRO;
             break;
         }
 
@@ -239,8 +253,16 @@ UBYTE cardreg[16];
         info[1] = SECTOR_SIZE;
         break;
     case GET_DISKNAME:
-        if (sd_special_read(CMD10,cardreg)) {   /* medium could have changed */
-            sd_check(drv);                      /* so try to reset & retry */
+        /*
+         * some SD card emulators don't implement SEND_CID: if the card is
+         * otherwise alive, just make up a name
+         */
+        if (sd_special_read(CMD10,cardreg)) {
+            if (sd_special_read(CMD9,cardreg) == 0) {
+                strcpy(arg,"SD card");
+                break;
+            }
+            sd_check(drv);      /* medium could have changed, so try to reset & retry */
             if (sd_special_read(CMD10,cardreg)) {
                 card.type = CARDTYPE_UNKNOWN;
                 rc = E_CHNG;
@@ -390,8 +412,13 @@ LONG posn, incr;
     /*
      *  can we use multi sector reads?
      */
-    if ((count > 1) && (card.features&MULTIBLOCK_IO)) {
+    if ((count > 1) && (card.features&MULTIBLOCK_IO) && !no_multiread) {
         rc = sd_command(CMD18,posn,0,R1,response);
+        if (rc < 0L) {      /* no reply: do single sector reads from now on */
+            no_multiread = TRUE;
+            spi_cs_unassert();
+            return sd_read(drv,sector,count,buf);
+        }
         if (rc == 0L) {
             for (i = 0; i < count; i++, buf += SECTOR_SIZE) {
                 rc = sd_receive_data(buf,SECTOR_SIZE,0);
@@ -410,6 +437,8 @@ LONG posn, incr;
             if (rc)
                 break;
         }
+        if (rc < 0L)        /* card may be gone: the next one could be better */
+            no_multiread = FALSE;
     }
 
     spi_cs_unassert();
@@ -482,7 +511,7 @@ LONG posn, incr;
  */
 static int sd_command(UBYTE cmd,ULONG argument,UBYTE crc,UBYTE resp_type,UBYTE *resp)
 {
-    int i, resp_length;
+    int i, resp_length, timeout;
 
     /*
      *  set up response length
@@ -529,12 +558,13 @@ static int sd_command(UBYTE cmd,ULONG argument,UBYTE crc,UBYTE resp_type,UBYTE *
         spi_recv_byte();                /* always discard first byte */
 
     /* now we look for the response, which starts with a byte with the 0x80 bit clear */
-    for (i = 0; i < SD_CMD_TIMEOUT; i++) {
+    timeout = (cmd == CMD17) ? SD_READ_CMD_TIMEOUT : SD_CMD_TIMEOUT;
+    for (i = 0; i < timeout; i++) {
         resp[0] = spi_recv_byte();
         if ((resp[0]&0x80) == 0)
             break;
     }
-    if (i >= SD_CMD_TIMEOUT)            /* timed out */
+    if (i >= timeout)            /* timed out */
         return -1;
 
     /*
