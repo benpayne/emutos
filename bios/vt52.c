@@ -19,6 +19,7 @@
 #include "sound.h"              /* for bell() */
 #include "string.h"
 #include "conout.h"
+#include "xosera_v027.h"
 #include "vt52.h"
 #include "bios.h"
 
@@ -123,6 +124,27 @@ static void (* const bw_tab[])(void) = {
 };
 
 
+#if CONF_SERIAL_CONSOLE
+/* Output to the serial console, unless a video card has taken over */
+static void serial_out(WORD ch)
+{
+#if CONF_WITH_XOSERA_V027
+    if (has_xosera && !CONF_XOSERA_SERIAL_MIRROR)
+        return;
+#endif
+    bconout(1, ch);
+}
+#endif
+
+#if CONF_SERIAL_CONSOLE_ANSI
+static void serial_out_str(const char *str)
+{
+    while (*str)
+        serial_out((UBYTE)*str++);
+}
+#endif
+
+
 /* jumptable for ASCII control codes */
 static void (* const cntl_tab[])(void) = {
     do_bell,            /* 7 = bell */
@@ -146,7 +168,7 @@ void cputc(WORD ch)
      * When ANSI translation is required, output will be done in the
      * appropriate subroutines.
      */
-    bconout(1, ch);
+    serial_out(ch);
 #endif
 
     if (!con_state) {
@@ -167,7 +189,7 @@ static void normal_ascii(WORD ch)
     /* If the character is printable ascii, go print it */
     if ( ch >= ' ' ) {
 #if CONF_SERIAL_CONSOLE_ANSI
-        bconout(1, ch);
+        serial_out(ch);
 #endif
         ascii_out(ch);
     }
@@ -192,7 +214,7 @@ static void normal_ascii(WORD ch)
     /* Other control characters */
     else if ( ch >= 7 && ch <= 13 ) {
 #if CONF_SERIAL_CONSOLE_ANSI
-        bconout(1, ch);
+        serial_out(ch);
 #endif
         (*cntl_tab[ch - 7])();
     }
@@ -278,7 +300,7 @@ static void get_column(WORD ch)
     row = save_row;
 #if CONF_SERIAL_CONSOLE_ANSI
     sprintf(ansi, "\033[%d;%dH", row + 1, col + 1);
-    bconout_str(1, ansi);
+    serial_out_str(ansi);
 #endif
     move_cursor(col,row);
     con_state = normal_ascii;           /* Next char is not special */
@@ -293,7 +315,7 @@ static void get_fg_col(WORD ch)
 #if CONF_SERIAL_CONSOLE_ANSI
     char ansi[10];
     sprintf(ansi, "\033[%dm", 30 + (ch & 7));
-    bconout_str(1, ansi);
+    serial_out_str(ansi);
 #endif
 
     /* set the foreground color from the 4 low-order bits only */
@@ -310,7 +332,7 @@ static void get_bg_col(WORD ch)
 #if CONF_SERIAL_CONSOLE_ANSI
     char ansi[10];
     sprintf(ansi, "\033[%dm", 40 + (ch & 7));
-    bconout_str(1, ansi);
+    serial_out_str(ansi);
 #endif
 
     /* set the foreground color from the 4 low-order bits only */
@@ -338,10 +360,10 @@ static void clear_and_home(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
 # if SERIAL_CONSOLE_HONOR_HOME
-    bconout_str(1, "\033[H\033[2J");
+    serial_out_str("\033[H\033[2J");
 # else
     if ( v_cur_cx )
-        bconout_str(1, "\r\n");
+        serial_out_str("\r\n");
 # endif
 #endif
 
@@ -358,7 +380,7 @@ static void clear_and_home(void)
 static void cursor_up(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[A");
+    serial_out_str("\033[A");
 #endif
 
     if ( v_cur_cy )
@@ -382,7 +404,7 @@ static void cursor_down_impl(void)
 static void cursor_down(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[B");
+    serial_out_str("\033[B");
 #endif
 
     cursor_down_impl();
@@ -395,7 +417,7 @@ static void cursor_down(void)
 static void cursor_right(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[C");
+    serial_out_str("\033[C");
 #endif
 
     if ( v_cur_cx != v_cel_mx)
@@ -419,7 +441,7 @@ static void cursor_left_impl(void)
 static void cursor_left(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[D");
+    serial_out_str("\033[D");
 #endif
 
     cursor_left_impl();
@@ -433,10 +455,10 @@ static void cursor_home(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
 # if SERIAL_CONSOLE_HONOR_HOME
-    bconout_str(1, "\033[H");
+    serial_out_str("\033[H");
 # else
     if ( v_cur_cx )
-        bconout_str(1, "\r\n");
+        serial_out_str("\r\n");
 # endif
 #endif
 
@@ -450,7 +472,7 @@ static void cursor_home(void)
 static void erase_to_eos(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[J");
+    serial_out_str("\033[J");
 #endif
 
     erase_to_eol_impl(); /* erase to end of line */
@@ -505,7 +527,7 @@ static void erase_to_eol_impl(void)
 static void erase_to_eol(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[K");
+    serial_out_str("\033[K");
 #endif
 
     erase_to_eol_impl();
@@ -518,7 +540,7 @@ static void erase_to_eol(void)
 static void reverse_video_on(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[7m");
+    serial_out_str("\033[7m");
 #endif
 
     v_stat_0 |= M_REVID;    /* set the reverse bit */
@@ -531,7 +553,7 @@ static void reverse_video_on(void)
 static void reverse_video_off(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[27m");
+    serial_out_str("\033[27m");
 #endif
 
     v_stat_0 &= ~M_REVID;    /* clear the reverse bit */
@@ -561,7 +583,7 @@ static void reverse_linefeed(void)
 static void insert_line(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[L");
+    serial_out_str("\033[L");
 #endif
     cursor_off();               /* hide cursor */
     scroll_down(v_cur_cy);      /* scroll down 1 line & blank current line */
@@ -576,7 +598,7 @@ static void insert_line(void)
 static void delete_line(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[M");
+    serial_out_str("\033[M");
 #endif
     cursor_off();               /* hide cursor */
     scroll_up(v_cur_cy);        /* scroll up 1 line & blank bottom line */
@@ -591,7 +613,7 @@ static void delete_line(void)
 static void erase_from_home(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[1J");
+    serial_out_str("\033[1J");
 #endif
 
     erase_from_bol_impl(); /* erase from beginning of line */
@@ -732,7 +754,7 @@ static void restore_cursor_pos(void)
 static void erase_line(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[2K\033[1G");
+    serial_out_str("\033[2K\033[1G");
 #endif
 
     cursor_off();               /* hide cursor */
@@ -783,7 +805,7 @@ static void erase_from_bol_impl(void)
 static void erase_from_bol(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[1K");
+    serial_out_str("\033[1K");
 #endif
 
     erase_from_bol_impl();
@@ -796,7 +818,7 @@ static void erase_from_bol(void)
 static void line_wrap_on(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[7h");
+    serial_out_str("\033[7h");
 #endif
     v_stat_0 |= M_CEOL;    /* set the eol handling bit */
 }
@@ -808,7 +830,7 @@ static void line_wrap_on(void)
 static void line_wrap_off(void)
 {
 #if CONF_SERIAL_CONSOLE_ANSI
-    bconout_str(1, "\033[7l");
+    serial_out_str("\033[7l");
 #endif
     v_stat_0 &= ~M_CEOL;    /* clear the eol handling bit */
 }
@@ -944,6 +966,10 @@ void vt52_init(void)
     default:
         v_col_fg = 15;
     }
+#if CONF_WITH_XOSERA_V027
+    if (has_xosera)
+        v_col_fg = 15;                  /* text always has 16 colours */
+#endif
     v_col_bg = 0;
 
     con_state = normal_ascii;           /* Init conout state machine */

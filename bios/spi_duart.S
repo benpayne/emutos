@@ -18,6 +18,9 @@
 
 
 // Default rosco 2.x SPI pins
+#include "asmdefs.h"
+#if CONF_WITH_DUART
+
 #define SPI_CS_B        2       // Output port pin
 #define SPI_SCK_B       4       // Output port pin
 #define SPI_COPI_B      6       // Output port pin
@@ -221,3 +224,5 @@ spi_rb_loop:
                 movem.l (a7)+,d2-d4/a2-a3       //12+40  restore regs
                 rts
 #endif
+
+#endif /* CONF_WITH_DUART */

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run a command in the toolchain container, with the source tree at /src.
+top=$(cd "$(dirname "$0")/.." && pwd)
+exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$top":/src -w /src emutos-rosco-build "$@"

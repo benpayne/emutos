@@ -777,6 +777,35 @@ BOOL can_shutdown(void)
 #if CONF_WITH_EARLY_MFP
 static void early_init_mfp(void)
 {
+#ifdef MACHINE_ROSCO_R1
+    volatile MFP *mfp = MFP_BASE;
+    volatile UBYTE *p;
+
+    /*
+     * The rosco firmware leaves its heartbeat interrupt enabled, possibly
+     * with an interrupt in service, so reset everything except the UDR.
+     */
+    for (p = &mfp->gpip; p <= &mfp->tsr; p += 2)
+        *p = 0;
+
+    /*
+     * GPIOs: 0 = green LED (active low)    4 = SD COPI
+     *        1 = red LED (active low)      5 = SD CIPO (input)
+     *        2 = SD CS (active low)        6 = unused (input)
+     *        3 = SD SCK                    7 = UART RTS (active low)
+     * Set the levels first so the card doesn't see a glitch on CS.
+     */
+    mfp->gpip = 0x16;       /* green LED on, red LED off, CS & COPI high */
+    mfp->ddr = 0x9f;
+
+    /* Timer D is the baud rate clock: 3686400/4/3/2/16 = 9600 */
+    mfp->tddr = 0x03;
+    mfp->tcdcr = 0x01;
+
+    mfp->ucr = 0x88;        /* /16 clock, async, 8N1 */
+    mfp->tsr = 0x05;        /* set pin state high and enable transmitter */
+    mfp->rsr = 0x01;        /* enable the receiver */
+#else
     volatile MFP *mfp = MFP_BASE;
 
     /* Set all GPIOs to outputs. */
@@ -797,6 +826,7 @@ static void early_init_mfp(void)
     mfp->ucr = 0x88;  /* /16 clock, async, 8N1 */
     mfp->tsr = 0x05;  /* Set pin state high and enable transmitter */
     mfp->rsr = 0x01;  /* enable the receiver */
+#endif
 }
 #endif
 

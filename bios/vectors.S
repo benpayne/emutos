@@ -535,6 +535,12 @@ _int_timerc:
         movem.l d0-d7/a0-a6,-(sp)       // save registers
 #endif
 
+#ifdef MACHINE_ROSCO_R1
+        // there is no VBL interrupt, so simulate one at 50 Hz: this is for
+        // vsync() and the cursor
+        jsr     _int_vbl
+#endif
+
         // repeat keys
         jsr     _kb_timerc_int
 
@@ -561,6 +567,8 @@ timerc_end:
 #ifdef __mcoldfire__
         lea     0xfffffa11.w, a0
         move.b  #0xdf,(a0)              // clear interrupt service bit
+#elif defined(MACHINE_ROSCO_R1)
+        move.b  #0xdf,CONF_MFP_BASE+0x11 // clear interrupt service bit
 #else
         move.b  #0xdf,0xfffffa11.w      // clear interrupt service bit
 #endif

@@ -42,6 +42,7 @@
 #include "lisa.h"
 #include "nova.h"
 #include "xosera.h"
+#include "xosera_v027.h"
 
 void detect_monitor_change(void);
 static void setphys(const UBYTE *addr);
@@ -634,6 +635,10 @@ void screen_init_mode(void)
     xosera_screen_init();
 #endif
 
+#if CONF_WITH_XOSERA_V027
+    detect_xosera();
+#endif
+
 #ifdef MACHINE_LISA
     lisa_screen_init();
 #endif
@@ -788,6 +793,11 @@ static ULONG calc_vram_size(void)
 #endif
 
     vram_size = (ULONG)BYTES_LIN * V_REZ_VT;
+#if CONF_WITH_XOSERA_V027
+    /* nothing displays this, but programs may write a whole ST screen to it */
+    if (vram_size < 32000UL)
+        vram_size = 32000UL;
+#endif
 
     /* TT TOS allocates 256 bytes more than actually needed. */
     if (HAS_TT_SHIFTER)
@@ -845,6 +855,13 @@ void screen_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
     *vt_rez = 240;
 #else
     atari_get_current_mode_info(planes, hz_rez, vt_rez);
+#if CONF_WITH_XOSERA_V027
+    if (has_xosera) {
+        *planes = 1;
+        *hz_rez = xosera_cols * 8;  /* so that the number of 8x8 cells is right */
+        *vt_rez = xosera_rows * 8;
+    }
+#endif
 #endif
 }
 

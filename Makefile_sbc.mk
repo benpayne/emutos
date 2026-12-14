@@ -37,3 +37,22 @@ rosco_v2:
 	@MEMBOT=$(call SHELL_SYMADDR,__end_os_stram,emutos.map);\
 	echo "# RAM used: $$(($$MEMBOT)) bytes ($$(($$MEMBOT - $(MEMBOT_TOS206))) bytes more than TOS 2.06)"
 	@printf "$(LOCALCONFINFO)"
+
+#
+# ROSCO_M68K revision 1.x image: serial console and SD card on the MC68901 MFP.
+# ROSCODE1.BIN goes in the root directory of the SD card.
+#
+
+ROSCO_R1_BIN = ROSCODE1.BIN
+
+.PHONY: rosco_r1
+NODEP += rosco_r1
+rosco_r1: UNIQUE = $(COUNTRY)
+rosco_r1: OPTFLAGS = $(SMALL_OPTFLAGS)
+rosco_r1: override DEF += -DMACHINE_ROSCO_R1
+rosco_r1: WITH_AES = 0
+rosco_r1:
+	$(MAKE) DEF='$(DEF)' OPTFLAGS='$(OPTFLAGS)' UNIQUE=$(UNIQUE) WITH_AES=$(WITH_AES) emutos.img
+	$(CC) -m68000 -DMACHINE_ROSCO_R1 -c rosco/stub.S -o obj/rosco_stub.o
+	$(LD) -nostdlib -Wl,--oformat,binary -Wl,-Ttext,0 obj/rosco_stub.o -o $(ROSCO_R1_BIN)
+	@ls -l emutos.img $(ROSCO_R1_BIN)

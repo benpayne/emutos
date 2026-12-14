@@ -31,3 +31,7 @@
 /local.mk
 /dsm.txt
 /tests/*/*.tos
+
+/*.BIN
+/rosco/sim/build/
+/rosco/examples/*.ttp

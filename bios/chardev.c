@@ -17,6 +17,7 @@
 #include "tosvars.h"
 #include "chardev.h"
 #include "conout.h"
+#include "xosera_v027.h"
 #include "vt52.h"
 #include "bios.h"
 #include "asm.h"
@@ -99,6 +100,9 @@ LONG bconout5(WORD dev, WORD ch)
 {
 #if CONF_SERIAL_CONSOLE
     /* The terminal will interpret the control characters, anyway */
+#if CONF_WITH_XOSERA_V027
+    if (!has_xosera || CONF_XOSERA_SERIAL_MIRROR)
+#endif
     bconout(1, ch);
 #endif
     ascii_out(LOBYTE(ch));

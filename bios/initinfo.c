@@ -36,6 +36,7 @@
 
 #include "initinfo.h"
 #include "conout.h"
+#include "xosera_v027.h"
 #include "../bdos/bdosstub.h"
 #include "lineavars.h"
 
@@ -447,6 +448,11 @@ WORD initinfo(ULONG *pshiftbits)
      */
 #if CONF_SERIAL_CONSOLE_ANSI
     /* FIXME: Quick fix until save/restore cursor works with CONF_SERIAL_CONSOLE_ANSI */
+#if CONF_WITH_XOSERA_V027
+    if (has_xosera)
+        cprintf("\033k\033E");
+    else
+#endif
     cprintf("\r\n\r\n");
 #else
     cprintf("\033k\033E");

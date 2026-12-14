@@ -86,7 +86,7 @@ void tt_mfpint(WORD num, LONG vector);
 #if CONF_WITH_MFP
 
 /*==== Defines ============================================================*/
-#define MFP_BASE        ((MFP *)(0xfffffa00L))
+#define MFP_BASE        ((MFP *)(CONF_MFP_BASE))
 
 /*==== Xbios functions ====================================================*/
 

@@ -420,6 +420,8 @@ static void setvalue_mch(void)
     cookie_mch = MCH_TINY68K;
 #elif defined(MACHINE_BITSY_V1) || defined(MACHINE_BITSY_V1_SERIAL)
     cookie_mch = MCH_BITSY_V1;
+#elif defined(MACHINE_ROSCO_R1)
+    cookie_mch = MCH_ROSCO_R1;
 #elif defined(MACHINE_ROBERTS7531)
     cookie_mch = MCH_ROBERTS7531;
 #elif defined(MACHINE_DDRAIG68K)
@@ -887,6 +889,8 @@ const char * machine_name(void)
     return m548x_machine_name();
 #elif defined(MACHINE_ROSCO_V2)
     return "ROSCO M68K Classic V2";
+#elif defined(MACHINE_ROSCO_R1)
+    return "ROSCO M68K r1.x (MFP)";
 #elif defined(MACHINE_ROBERTS_7531)
     return "@ROBERTS7531 V1";
 #elif defined(MACHINE_MEGA_68000)

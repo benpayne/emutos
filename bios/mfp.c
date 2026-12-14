@@ -32,7 +32,7 @@ static void reset_mfp_regs(MFP *mfp)
      * because some buggy emulators (I'm looking at you, STonXDOS)
      * generate bus errors there.
      */
-#ifndef CONF_WITH_EARLY_MFP
+#if !CONF_WITH_EARLY_MFP
     volatile UBYTE *p;
     for (p = &mfp->gpip; p <= &mfp->tsr; p += 2)
         *p = 0;
@@ -214,6 +214,11 @@ void init_system_timer(void)
      * ctrl = divide 200, data = 184; yields 200.35
      */
     xbtimer(2, 0x70, 184, (LONG)int_timerc);
+#elif CONF_WITH_MFP_3_6864MHZ
+    /* Timer C for 3.6864 MHz clock:
+     * ctrl = divide 100, data = 184; yields 200.35 Hz
+     */
+    xbtimer(2, 0x60, 184, (LONG)int_timerc);
 #else
     /* Timer C: ctrl = divide 64, data = 192 */
     xbtimer(2, 0x50, 192, (LONG)int_timerc);

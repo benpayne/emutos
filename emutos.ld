@@ -36,6 +36,8 @@ OUTPUT_FORMAT(binary)
 # define ROM_ORIGIN 0x00fc0000
 #elif defined(MACHINE_ROSCO_V2)
 # define ROM_ORIGIN 0xb0000 
+#elif defined(MACHINE_ROSCO_R1)
+# define ROM_ORIGIN ROSCO_R1_OS_BASE
 #elif defined(MACHINE_MEGA_68000)
 # define ROM_ORIGIN 0x00F80000
 #elif defined(MACHINE_DDRAIG68K)

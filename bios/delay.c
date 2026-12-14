@@ -19,6 +19,7 @@
 #include "biosdefs.h"
 #include "mfp.h"
 #include "serport.h"
+#include "asm.h"
 #include "processor.h"
 #include "delay.h"
 #include "coldfire.h" /* For cookie jar info. */
@@ -108,6 +109,13 @@ void calibrate_delay(void)
      * disable interrupts then run the calibration
      */
     jdisint(MFP_TIMERD);
+#if CONF_WITH_MFP_3_6864MHZ && RS232_DEBUG_PRINT
+    /* Let the console finish sending before we take away its baud rate clock:
+     * wait for the buffer to empty, then about 2 characters at 9600 baud */
+    while(!(MFP_BASE->tsr & 0x80))
+        ;
+    delay_loop(2 * loopcount_1_msec);
+#endif
     loopcount = CALIBRATION_TIME * loopcount_1_msec;
     intcount = run_calibration(loopcount);
 
@@ -126,7 +134,12 @@ void calibrate_delay(void)
      * = (loopcount*24)/(intcount*25).
      */
     if (intcount)       /* check for valid */
+#if CONF_WITH_MFP_3_6864MHZ
+        /* as above, but an interrupt occurs every 1/1440 sec */
+        loopcount_1_msec = (loopcount * 36) / (intcount * 25);
+#else
         loopcount_1_msec = (loopcount * 24) / (intcount * 25);
+#endif
 #elif defined(__mcoldfire__)
     loopcount_1_msec = (ULONG)cookie_mcf.sysbus_frequency * 1000;
 #else

@@ -661,6 +661,7 @@
 
 #include "config_tiny68k.h"
 #include "config_rosco_v2.h"
+#include "config_rosco_r1.h"
 #include "config_bitsy_v1.h"
 #include "config_bitsy_v1_sercon_1mb.h"
 #include "config_roberts7531.h"
@@ -943,6 +944,29 @@
  */
 #ifndef CONF_WITH_MFP_3X_CLOCK
 # define CONF_WITH_MFP_3X_CLOCK 0
+#endif
+
+/*
+ * Set CONF_WITH_MFP_3_6864MHZ if the MFP is using a 3.6864 MHz timer clock
+ * instead of the standard 2.4576 MHz.
+ */
+#ifndef CONF_WITH_MFP_3_6864MHZ
+# define CONF_WITH_MFP_3_6864MHZ 0
+#endif
+
+/*
+ * CONF_MFP_BASE is the base address of the MFP. The registers are at odd
+ * offsets from here. No type suffix, because it is also used by assembler.
+ */
+#ifndef CONF_MFP_BASE
+# define CONF_MFP_BASE 0xfffffa00
+#endif
+
+/*
+ * Set CONF_WITH_SPI_MFP to 1 if the SD card is bit-banged on MFP GPIOs
+ */
+#ifndef CONF_WITH_SPI_MFP
+# define CONF_WITH_SPI_MFP 0
 #endif
 
 /*
@@ -1320,6 +1344,23 @@
  */
 #ifndef CONF_WITH_XOSERA_CONSOLE
 # define CONF_WITH_XOSERA_CONSOLE 0
+#endif
+
+/*
+ * Set CONF_WITH_XOSERA_V027 to 1 to display the console on a Xosera with
+ * v0.27 gateware, if there is one.  If not, the serial console is used.
+ * Input is always from the serial console.
+ */
+#ifndef CONF_WITH_XOSERA_V027
+# define CONF_WITH_XOSERA_V027 0
+#endif
+
+/*
+ * Set CONF_XOSERA_SERIAL_MIRROR to 1 to have the output on the serial console
+ * as well.  This slows the display down to the speed of the serial port.
+ */
+#ifndef CONF_XOSERA_SERIAL_MIRROR
+# define CONF_XOSERA_SERIAL_MIRROR 0
 #endif
 
 
