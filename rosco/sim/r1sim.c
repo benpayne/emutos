@@ -9,8 +9,10 @@
  * usage: r1sim [-v] [-p] [-x screen] [-t seconds] [-o outfile] ROSCODE1.BIN card.img [-e text | -s text | -d secs]...
  *   -p makes the card act like the Pi Pico SD emulator: read only, slow to
  *   answer reads, and silent on commands the rosco firmware doesn't use.
- *   -x fits a Xosera card, and saves its screen for showscreen.py.
- *   -e waits for text to be output, -s types text (\r and \e are understood).
+ *   -x fits a Xosera card, and saves its screen for showscreen.py. A bitmap
+ *   screen is saved as a PBM picture, and -X FILE saves one at that point, and
+ *   reports whether EmuTOS has copied all of it to the card.
+ *   -e waits for text to be output, -s types text (\r, \e and \xNN are understood).
  *   -d waits for a number of simulated seconds.
  *   After the last one, runs for another 2 simulated seconds.
  *
@@ -30,9 +32,15 @@ static double now;                      /* seconds */
 static int verbose;
 static FILE *out;
 
+/* The last instruction addresses, shown after a fatal error */
+static unsigned pc_hist[32], pc_pos;
+void r1sim_instr_hook(unsigned pc) { pc_hist[pc_pos++ & 31] = pc; }
+
 static void die(const char *what, unsigned a)
 {
     fflush(stdout);
+    fprintf(stderr, "\nLast instructions:");
+    for (unsigned k = 0; k < 32; k++) fprintf(stderr, "%s%06x", k % 8 ? " " : "\n  ", pc_hist[(pc_pos + k) & 31]);
     fprintf(stderr, "\n*** FATAL at %.3fs: %s 0x%06x, PC=0x%06x SR=0x%04x SP=0x%06x\n", now, what, a,
             m68k_get_reg(NULL, M68K_REG_PPC), m68k_get_reg(NULL, M68K_REG_SR), m68k_get_reg(NULL, M68K_REG_SP));
     exit(2);
@@ -150,6 +158,7 @@ static uint8_t m[NREG];
 static const int presc[8] = { 0, 4, 10, 16, 50, 64, 100, 200 };
 static double tc_next, td_next, tx_done, rx_next;
 static int tx_buf = -1, tx_shift = -1, overruns;
+static unsigned long rom_writes;
 static const char *rx = ""; static char obuf[1 << 20]; static size_t olen, opos;
 
 static double period(int ctl, int cnt) { return presc[ctl & 7] ? presc[ctl & 7] * (cnt ? cnt : 256) / MFP_HZ : 0; }
@@ -220,7 +229,11 @@ static void mfp_run(void)
         tx_shift = tx_buf; tx_buf = -1; tx_done = now + chartime(); event(10);
     }
     if (*rx && now >= rx_next && (m[RSR] & 1) && chartime()) {
-        if (m[RSR] & 0x80) { m[RSR] |= 0x40; overruns++; }
+        if (m[RSR] & 0x80) {
+            m[RSR] |= 0x40;
+            if (!overruns++) fprintf(stderr, "\n*** first UART receive overrun at %.3fs, PC=0x%06x SR=0x%04x\n",
+                                     now, m68k_get_reg(NULL, M68K_REG_PC), m68k_get_reg(NULL, M68K_REG_SR));
+        }
         else { m[UDR] = *rx; m[RSR] |= 0x80; event(12); }
         rx++; rx_next = now + chartime();
     }
@@ -228,7 +241,7 @@ static void mfp_run(void)
 
 /* ------------------------------------------- Xosera video, v0.27 gateware */
 static const char *xfile;       /* -x: fitted, and where to save the screen */
-static uint16_t xm[16], xr[0x10000], vram[0x10000]; static uint8_t xhi;
+static uint16_t xm[16], xr[0x10000], vram[0x10000]; static uint8_t xhi, xdhi;
 static int xbad;
 static void xbug(const char *w, unsigned a) { if (xbad++ < 10) fprintf(stderr, "\n*** Xosera: %s 0x%04x PC=%06x\n", w, a, m68k_get_reg(NULL, M68K_REG_PPC)); }
 static unsigned x_read(unsigned a)
@@ -245,8 +258,9 @@ static unsigned x_read(unsigned a)
 static void x_write(unsigned a, unsigned b)
 {
     int r = a >> 2 & 15; uint16_t v;
-    if (!(a >> 1 & 1)) { xhi = b; return; }
-    v = xhi << 8 | b;
+    int data = r == 6 || r == 7 || r == 14 || r == 15;  /* these have their own latch */
+    if (!(a >> 1 & 1)) { if (data) xdhi = b; else xhi = b; return; }
+    v = (data ? xdhi : xhi) << 8 | b;
     if (r == 1) {
         if (xm[0] >= 0x20 && xm[0] < 0x4000) xbug("write to XR", xm[0]);
         xr[xm[0]++] = v;
@@ -263,9 +277,24 @@ static void x_init(void)        /* as the firmware leaves it, with a full screen
     xr[0] = 0x808; xr[7] = xr[13] = 848; xr[14] = 480; xm[2] = xm[4] = 1; xm[8] = 15;
     for (int i = 0; i < 0x10000; i++) vram[i] = 0x0258;
 }
-static void x_save(void)        /* columns, rows, palette, cells */
+static void x_save(const char *name)    /* columns, rows, palette, cells */
 {
-    FILE *f = fopen(xfile, "w"); int w = xr[0x13], h = xr[14] / ((xr[0x11] & 15) + 1);
+    FILE *f = fopen(name, "wb"); int w = xr[0x13], h = xr[14] / ((xr[0x11] & 15) + 1);
+    if (xr[0x10] == 0x40) {             /* 1 bit per pixel bitmap */
+        int stale = 0, first = 0;
+        h = xr[14];
+        if (xr[7] != w * 8 || xr[0x8000] != 0xfff || xr[0x800f]) xbug("odd bitmap mode", xr[7]);
+        fprintf(f, "P4\n%d %d\n", w * 8, h);
+        for (int i = 0; i < w * h; i++) {
+            uint16_t c = vram[(uint16_t)(xr[0x12] + i)];
+            if (c >> 8 != 0x0f) xbug("odd colour at", i);
+            fputc(c & 255, f);
+            unsigned base = ram[0x44f] << 16 | ram[0x450] << 8 | ram[0x451];    /* v_bas_ad */
+            if (base + i < sizeof ram && ram[base + i] != (c & 255) && stale++ == 0) first = i;
+        }
+        if (stale) fprintf(stderr, "\n*** %s: %d bytes differ from RAM, the first at line %d, byte %d\n", name, stale, first / w, first % w);
+        fclose(f); return;
+    }
     if (xr[0x10] || xr[0x16] || xr[0x14]) xbug("odd display mode", xr[0x10]);
     fprintf(f, "%d %d\n", w, h);
     for (int i = 0; i < 16; i++) fprintf(f, "%04x ", xr[0x8000 + i]);
@@ -288,7 +317,10 @@ static void wr8(unsigned a, unsigned v)
 {
     a &= 0xffffff; v &= 0xff;
     if (a < 0x100000) { ram[a] = v; return; }
-    if (a >= 0xfc0000) die("write to ROM", a);
+    if (a >= 0xfc0000) {                        /* ignored, as on the board */
+        if (!rom_writes++) fprintf(stderr, "\n*** write to ROM 0x%06x at %.3fs, PC=0x%06x (ignored)\n", a, now, m68k_get_reg(NULL, M68K_REG_PPC));
+        return;
+    }
     if (IS_X(a)) { if (xfile) { x_write(a - 0xf80060, v); return; } m68k_pulse_bus_error(); }
     if (a >= 0xf80000 && a & 1) { if ((a >> 1 & 31) < NREG) mfp_write(a >> 1 & 31, v); return; }
     die("write to undecoded address", a);
@@ -314,7 +346,10 @@ unsigned m68k_read_disassembler_32(unsigned a) { return m68k_read_memory_32(a); 
 static char *unescape(char *s)
 {
     char *r = s, *w = s;
-    for (; *r; r++) if (*r == '\\' && (r[1] == 'r' || r[1] == 'e')) *w++ = *++r == 'r' ? '\r' : 27; else *w++ = *r;
+    for (; *r; r++)
+        if (*r == '\\' && (r[1] == 'r' || r[1] == 'e')) *w++ = *++r == 'r' ? '\r' : 27;
+        else if (*r == '\\' && r[1] == 'x' && r[2] && r[3]) { char h[3] = { r[2], r[3], 0 }; *w++ = strtol(h, NULL, 16); r += 3; }
+        else *w++ = *r;
     *w = 0; return s;
 }
 int main(int c, char **v)
@@ -347,13 +382,14 @@ int main(int c, char **v)
         mfp_run();
         if (i < c) {
             if (!strcmp(v[i], "-s")) { if (!*rx) { rx = unescape(v[i + 1]); i += 2; rx_next = now + .05; } }
+            else if (!strcmp(v[i], "-X")) { x_save(v[i + 1]); i += 2; }
             else if (!strcmp(v[i], "-d")) { if (!*rx) { if (!dend) dend = now + atof(v[i + 1]); if (now > dend) { dend = 0; i += 2; } } }
             else { char *p; obuf[olen] = 0; if ((p = strstr(obuf + opos, v[i + 1]))) { opos = p - obuf + strlen(v[i + 1]); i += 2; } }
         } else if (!*rx) { if (!end) end = now + 2; if (now > end) break; }
     }
-    if (xfile) x_save();
-    fprintf(stderr, "\n--- %.1fs simulated, PC=0x%06x, SD: %lu commands, %lu reads, %lu writes; UART overruns: %d\n",
-            now, m68k_get_reg(NULL, M68K_REG_PC), sd.cmds, sd.reads, sd.writes, overruns);
+    if (xfile) x_save(xfile);
+    fprintf(stderr, "\n--- %.1fs simulated, PC=0x%06x, SD: %lu commands, %lu reads, %lu writes; UART overruns: %d, ROM writes: %lu\n",
+            now, m68k_get_reg(NULL, M68K_REG_PC), sd.cmds, sd.reads, sd.writes, overruns, rom_writes);
     if (i < c) { fprintf(stderr, "*** FAILED: still waiting at \"%s\"\n", v[i + 1]); return 1; }
     return 0;
 }
