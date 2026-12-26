@@ -6,13 +6,15 @@
  * timeout, so accessing an undecoded address, which would hang the real board,
  * is a fatal error here.
  *
- * usage: r1sim [-v] [-p] [-x screen] [-t seconds] [-o outfile] ROSCODE1.BIN card.img [-e text | -s text | -d secs]...
+ * usage: r1sim [-v] [-p] [-x screen] [-t seconds] [-o outfile] ROSCODE1.BIN card.img [-e text | -s text | -d secs | -r command]...
  *   -p makes the card act like the Pi Pico SD emulator: read only, slow to
  *   answer reads, and silent on commands the rosco firmware doesn't use.
  *   -x fits a Xosera card, and saves its screen for showscreen.py. A bitmap
  *   screen is saved as a PBM picture, and -X FILE saves one at that point, and
  *   reports whether EmuTOS has copied all of it to the card.
  *   -e waits for text to be output, -s types text (\r, \e and \xNN are understood).
+ *   -r runs a host shell command, for example to change the card image
+ *   while the program runs (as the Pico SD emulator can).
  *   -d waits for a number of simulated seconds.
  *   After the last one, runs for another 2 simulated seconds.
  *
@@ -383,6 +385,7 @@ int main(int c, char **v)
         if (i < c) {
             if (!strcmp(v[i], "-s")) { if (!*rx) { rx = unescape(v[i + 1]); i += 2; rx_next = now + .05; } }
             else if (!strcmp(v[i], "-X")) { x_save(v[i + 1]); i += 2; }
+            else if (!strcmp(v[i], "-r")) { fflush(card); if (system(v[i + 1])) fprintf(stderr, "\n*** -r failed: %s\n", v[i + 1]); fflush(card); i += 2; }
             else if (!strcmp(v[i], "-d")) { if (!*rx) { if (!dend) dend = now + atof(v[i + 1]); if (now > dend) { dend = 0; i += 2; } } }
             else { char *p; obuf[olen] = 0; if ((p = strstr(obuf + opos, v[i + 1]))) { opos = p - obuf + strlen(v[i + 1]); i += 2; } }
         } else if (!*rx) { if (!end) end = now + 2; if (now > end) break; }
