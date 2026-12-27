@@ -11,7 +11,7 @@
  *   -p makes the card act like the Pi Pico SD emulator: read only, slow to
  *   answer reads, and silent on commands the rosco firmware doesn't use.
  *   -x fits a Xosera card, and saves its screen for showscreen.py. A bitmap
- *   screen is saved as a PBM picture, and -X FILE saves one at that point, and
+ *   screen is saved as a PBM picture (an 8-bit one with doubled pixels as PPM), and -X FILE saves one at that point, and
  *   reports whether EmuTOS has copied all of it to the card.
  *   -e waits for text to be output, -s types text (\r, \e and \xNN are understood).
  *   -r runs a host shell command, for example to change the card image
@@ -305,6 +305,18 @@ static void x_save(const char *name)    /* columns, rows, palette, cells */
             if (base + i < sizeof ram && ram[base + i] != (c & 255) && stale++ == 0) first = i;
         }
         if (stale) fprintf(stderr, "\n*** %s: %d bytes differ from RAM, the first at line %d, byte %d\n", name, stale, first / w, first % w);
+        fclose(f); return;
+    }
+    if ((xr[0x10] & ~0x80) == 0x65) {   /* 8 bits per pixel bitmap, pixels doubled: a PPM picture */
+        int lw = xr[0x13], pw = lw * 2, ph = xr[14] / 2;
+        if (xr[7] != pw * 2 || xr[0x14] || xr[0x16]) xbug("odd 8-bit bitmap mode", xr[7]);
+        fprintf(f, "P6\n%d %d\n255\n", pw, ph);
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                uint16_t wd = vram[(uint16_t)(xr[0x12] + y * lw + x / 2)];
+                uint16_t c = xr[0x8000 + (x & 1 ? wd & 255 : wd >> 8)];
+                fputc((c >> 8 & 15) * 17, f); fputc((c >> 4 & 15) * 17, f); fputc((c & 15) * 17, f);
+            }
         fclose(f); return;
     }
     if (xr[0x10] || xr[0x16] || xr[0x14]) xbug("odd display mode", xr[0x10]);
