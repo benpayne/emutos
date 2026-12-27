@@ -1,3 +1,4 @@
+#include <math.h>
 /*
  * r1sim - rosco_m68k r1.x simulator for testing EmuTOS without the board
  *
@@ -58,10 +59,12 @@ static struct {
     uint8_t cmd[6]; int cmdn;
     uint8_t wbuf[514];
     uint32_t sector;
-    unsigned long cmds, reads, writes;
+    unsigned long cmds, reads, writes, busy_refusals;
 } sd = { .cs = 1, .idle = 1, .cur = 0xff, .outbit = 1 };
 
-static int pico;       /* -p: act like the Pico SD emulator: read only, few commands, others get no reply */
+static int pico;       /* -p: act like the Pico SD emulator: few commands, others get no reply; writes answer late */
+static int pico_busy;  /* -b: with -p, refuse requests 40 ms in every 300, as during a Pico snapshot */
+static int pico_ro;    /* -r: with -p, like the older read-only Pico firmware: CMD24 gets no reply */
 static double sd_ready; /* and CMD17 gets no reply at all until the data has been fetched */
 static void sdq(int b) { sd.q[sd.qt++] = b; }
 static void sdq_data(const uint8_t *p, int n)
@@ -85,7 +88,7 @@ static void sd_command(void)
     uint8_t r1 = sd.idle, reg[64] = {0};
     sd.qh = sd.qt = 0; sd.appcmd = 0; sd.cmds++; sd.multi_rd = 0;
     if (verbose) fprintf(stderr, "[%.4f] SD %sCMD%d %08x\n", now, app ? "A" : "", c, arg);
-    if (pico && !(app ? c == 41 : c == 0 || c == 8 || c == 9 || c == 12 || c == 17 || c == 55 || c == 58 || c == 59)) {
+    if (pico && !(app ? c == 41 : c == 0 || c == 8 || c == 9 || c == 12 || c == 17 || (c == 24 && !pico_ro) || c == 55 || c == 58 || c == 59)) {
         if (verbose) fprintf(stderr, "         (ignored)\n");
         return;
     }
@@ -105,6 +108,7 @@ static void sd_command(void)
     case 13: sdq(r1); sdq(0); break;
     case 16: sdq(r1); break;
     case 17: if (pico) sd_ready = now + .0015;
+             if (pico_busy && fmod(now, .3) < .04) { sd.busy_refusals++; sdq(r1); sdq(0x09); break; }
              sdq(r1); sd.sector = arg; sdq_sector(); break;
     case 18: sdq(r1); sd.sector = arg; sdq_sector(); sd.multi_rd = 1; break;
     case 24: case 25: sdq(r1); sd.sector = arg; sd.wr = 1; sd.multi_wr = c == 25; sd.wr_n = -1; break;
@@ -123,9 +127,15 @@ static void sd_byte(uint8_t b)
             goto next;
         }
         sd.wbuf[sd.wr_n++] = b;
+        if (sd.wr_n == 514 && pico_busy && fmod(now, .3) < .04) {
+            sd.busy_refusals++; sd.qh = sd.qt = 0; sd_ready = now + .003; sdq(0x0d);
+            sd.wr_n = -1; sd.wr = 0; goto next;
+        }
         if (sd.wr_n == 514) {
             fseek(card, (long)sd.sector++ * 512, SEEK_SET); fwrite(sd.wbuf, 1, 512, card); fflush(card); sd.writes++;
-            sd.qh = sd.qt = 0; sdq(0x05); sdq(0); sdq(0); sdq(0xff);
+            sd.qh = sd.qt = 0;
+            if (pico) { sd_ready = now + .003; sdq(0x05); }  /* the Pico idles (0xFF) until its write is done */
+            else { sdq(0x05); sdq(0); sdq(0); sdq(0xff); }
             sd.wr_n = -1; if (!sd.multi_wr) sd.wr = 0;
         }
         goto next;
@@ -360,6 +370,8 @@ int main(int c, char **v)
     for (; i < c && v[i][0] == '-'; i++) {
         if (v[i][1] == 'v') verbose = 1;
         else if (v[i][1] == 'p') pico = 1;
+        else if (v[i][1] == 'r') pico = pico_ro = 1;
+        else if (v[i][1] == 'b') pico = pico_busy = 1;
         else if (v[i][1] == 'x') { xfile = v[++i]; x_init(); }
         else if (v[i][1] == 't') limit = atof(v[++i]);
         else if (v[i][1] == 'o') out = fopen(v[++i], "wb");
@@ -391,8 +403,8 @@ int main(int c, char **v)
         } else if (!*rx) { if (!end) end = now + 2; if (now > end) break; }
     }
     if (xfile) x_save(xfile);
-    fprintf(stderr, "\n--- %.1fs simulated, PC=0x%06x, SD: %lu commands, %lu reads, %lu writes; UART overruns: %d, ROM writes: %lu\n",
-            now, m68k_get_reg(NULL, M68K_REG_PC), sd.cmds, sd.reads, sd.writes, overruns, rom_writes);
+    fprintf(stderr, "\n--- %.1fs simulated, PC=0x%06x, SD: %lu commands, %lu reads, %lu writes, %lu refused as busy; UART overruns: %d, ROM writes: %lu\n",
+            now, m68k_get_reg(NULL, M68K_REG_PC), sd.cmds, sd.reads, sd.writes, sd.busy_refusals, overruns, rom_writes);
     if (i < c) { fprintf(stderr, "*** FAILED: still waiting at \"%s\"\n", v[i + 1]); return 1; }
     return 0;
 }
