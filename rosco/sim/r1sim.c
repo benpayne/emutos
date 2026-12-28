@@ -254,12 +254,48 @@ static void mfp_run(void)
 /* ------------------------------------------- Xosera video, v0.27 gateware */
 static const char *xfile;       /* -x: fitted, and where to save the screen */
 static uint16_t xm[16], xr[0x10000], vram[0x10000]; static uint8_t xhi, xdhi;
-static int xbad;
+static int xbad; static unsigned long xblits;
 static void xbug(const char *w, unsigned a) { if (xbad++ < 10) fprintf(stderr, "\n*** Xosera: %s 0x%04x PC=%06x\n", w, a, m68k_get_reg(NULL, M68K_REG_PPC)); }
+/* The v0.27 blitter, run to completion when BLIT_WORDS is written: D = A & B ^ C
+ * per word, with nibble shift, first/last word masks and transparency. */
+static void x_blit(void)
+{
+    uint16_t ctrl = xr[0x20], shift = xr[0x29], a = xr[0x22], b = xr[0x24], c = xr[0x26], d = xr[0x28];
+    int decr = ctrl >> 4 & 1, sh = (shift & 3) * 4, t = ctrl >> 8;
+    uint16_t lastA = 0, lastB = 0;
+    for (unsigned line = 0; line <= xr[0x2a]; line++) {
+        for (unsigned w = 0; w <= xr[0x2b]; w++) {
+            uint16_t va = ctrl & 1 ? a : vram[a], vb = ctrl & 2 ? b : vram[b], sa = va, sb = vb;
+            if (sh && !(ctrl & 1)) { sa = decr ? (va << sh | lastA >> (16 - sh)) : (lastA << (16 - sh) | va >> sh); lastA = va; }
+            if (sh && !(ctrl & 2)) { sb = decr ? (vb << sh | lastB >> (16 - sh)) : (lastB << (16 - sh) | vb >> sh); lastB = vb; }
+            uint16_t cc = ctrl & 8 ? sb : c, r = (sa & (ctrl & 4 ? ~sb : sb)) ^ cc;
+            int m = 15;
+            if (ctrl & 0x20) { m = ((sb >> 8 & 255) != t ? 12 : 0) | ((sb & 255) != t ? 3 : 0); }
+            else for (int n = 0; n < 4; n++) if ((sb >> (12 - 4 * n) & 15) == ((n & 1 ? t : t >> 4) & 15)) m &= ~(8 >> n);
+            if (w == 0) m &= shift >> 12;
+            if (w == xr[0x2b]) m &= shift >> 8 & 15;
+            uint16_t old = vram[d], keep = 0;
+            for (int n = 0; n < 4; n++) if (!(m & 8 >> n)) keep |= 0xf000 >> 4 * n;
+            vram[d] = (old & keep) | (r & ~keep);
+            int step = decr ? -1 : 1;
+            if (!(ctrl & 1)) a += step;
+            if (!(ctrl & 2)) b += step;
+            d += step;
+        }
+        if (ctrl & 1) a ^= xr[0x21]; else a += xr[0x21];
+        if (ctrl & 2) b ^= xr[0x23]; else b += xr[0x23];
+        c ^= xr[0x25];
+        d += xr[0x27];
+    }
+    xblits++;
+}
 static unsigned x_read(unsigned a)
 {
     int r = a >> 2 & 15, lo = a >> 1 & 1; uint16_t v = xm[r];
-    if (r == 1) v = xr[xm[0]];
+    if (r == 1 && xm[0] == 8) {         /* XR_SCANLINE: 525 lines at 60 Hz, 480 shown */
+        int line = (int)(now * 60 * 525) % 525;
+        v = line | (line >= 480 ? 0x8000 : 0);
+    } else if (r == 1) v = xr[xm[0]];
     else if (r == 6 || r == 7) v = vram[xm[3]];
     else if (r == 14 || r == 15) v = vram[xm[13]];
     else if (r == 9) v = now * 10000;
@@ -274,8 +310,9 @@ static void x_write(unsigned a, unsigned b)
     if (!(a >> 1 & 1)) { if (data) xdhi = b; else xhi = b; return; }
     v = (data ? xdhi : xhi) << 8 | b;
     if (r == 1) {
-        if (xm[0] >= 0x20 && xm[0] < 0x4000) xbug("write to XR", xm[0]);
-        xr[xm[0]++] = v;
+        if (xm[0] >= 0x2c && xm[0] < 0x4000) xbug("write to XR", xm[0]);
+        xr[xm[0]] = v;
+        if (xm[0]++ == 0x2b) x_blit();
     } else if (r == 6 || r == 7) { vram[xm[5]] = v; xm[5] += xm[4]; }
     else if (r == 14 || r == 15) { vram[xm[13]] = v; xm[13] += xm[12]; }
     else if (r == 8) { if (v >> 4) xbug("SYS_CTRL", v); xm[8] = v; }
@@ -288,6 +325,9 @@ static void x_init(void)        /* as the firmware leaves it, with a full screen
     memcpy(xr + 0x10, pa, sizeof pa); xr[0x18] = 0x80; xr[0x19] = 15; xr[0x1b] = 106;
     xr[0] = 0x808; xr[7] = xr[13] = 848; xr[14] = 480; xm[2] = xm[4] = 1; xm[8] = 15;
     for (int i = 0; i < 0x10000; i++) vram[i] = 0x0258;
+    static const char id[] = "Xosera v0.27";  /* build info at the end of copper memory */
+    for (int i = 0; i < 6; i++) xr[0xc7f0 + i] = id[2 * i] << 8 | id[2 * i + 1];
+    xr[0xc7fe] = 0x5157; xr[0xc7ff] = 0x0027;           /* a made-up git hash */
 }
 static void x_save(const char *name)    /* columns, rows, palette, cells */
 {
@@ -415,6 +455,7 @@ int main(int c, char **v)
         } else if (!*rx) { if (!end) end = now + 2; if (now > end) break; }
     }
     if (xfile) x_save(xfile);
+    if (xfile && xblits) fprintf(stderr, "\n--- Xosera: %lu blits\n", xblits);
     fprintf(stderr, "\n--- %.1fs simulated, PC=0x%06x, SD: %lu commands, %lu reads, %lu writes, %lu refused as busy; UART overruns: %d, ROM writes: %lu\n",
             now, m68k_get_reg(NULL, M68K_REG_PC), sd.cmds, sd.reads, sd.writes, sd.busy_refusals, overruns, rom_writes);
     if (i < c) { fprintf(stderr, "*** FAILED: still waiting at \"%s\"\n", v[i + 1]); return 1; }
